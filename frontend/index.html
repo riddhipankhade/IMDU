@@ -285,11 +285,11 @@
       const el = document.getElementById("metadata");
       el.style.display = "flex";
       el.innerHTML = `
-        <div class="chip"><strong>Type:</strong> ${docType}</div>
-        <div class="chip"><strong>Doc:</strong> ${meta.document_type || "—"}</div>
-        <div class="chip"><strong>Lang:</strong> ${meta.language || "—"}</div>
-        <div class="chip"><strong>Pages:</strong> ${meta.pages || "—"}</div>
-        <div class="chip"><strong>Chunks:</strong> ${chunks}</div>
+        <div class="chip"><strong>Type:</strong> ${escapeHtml(docType)}</div>
+        <div class="chip"><strong>Doc:</strong> ${escapeHtml(meta.document_type || "—")}</div>
+        <div class="chip"><strong>Lang:</strong> ${escapeHtml(meta.language || "—")}</div>
+        <div class="chip"><strong>Pages:</strong> ${escapeHtml(meta.pages || "—")}</div>
+        <div class="chip"><strong>Chunks:</strong> ${escapeHtml(chunks)}</div>
       `;
     }
 
@@ -347,7 +347,7 @@
         const sourcesList = document.getElementById("sources-list");
         sourcesList.innerHTML = data.source_chunks.map(chunk => `
           <div class="source-chunk">
-            <div class="meta">Page ${chunk.page} · ${chunk.type}</div>
+            <div class="meta">Page ${escapeHtml(chunk.page)} · ${escapeHtml(chunk.type)}</div>
             <div class="snippet">${escapeHtml(chunk.text.substring(0, 300))}${chunk.text.length > 300 ? "…" : ""}</div>
           </div>
         `).join("");
@@ -368,7 +368,12 @@
     });
 
     function escapeHtml(str) {
-      return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
     }
   </script>
 </body>

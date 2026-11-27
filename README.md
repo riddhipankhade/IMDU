@@ -82,9 +82,39 @@ cd IMDU
 
 ### 2. Install dependencies
 
+Use **Python 3.12** in a virtual environment.
+
+**Linux only — install CPU-only PyTorch first.** Otherwise pip installs the CUDA build, which is several GB:
+
+```bash
+pip install torch==2.12.1 torchvision==0.27.1 --index-url https://download.pytorch.org/whl/cpu
+```
+
+(On Windows, the default PyPI PyTorch wheel is already CPU-only, so skip this step.)
+
+**All platforms:**
+
 ```bash
 pip install -r requirements.txt
+
+# Keep exactly one OpenCV package: opencv-contrib-python.
+# pip also pulls in opencv-python and opencv-python-headless; all three ship the
+# same `cv2` module and overwrite each other's files.
+pip uninstall -y opencv-python opencv-python-headless opencv-contrib-python
+pip install --no-deps opencv-contrib-python==4.10.0.84
 ```
+
+Why contrib and not headless: PaddleX looks for an installed package named `opencv-contrib-python==4.10.0.84` and refuses to start OCR without it (`DependencyError: OCR requires additional dependencies`), even if another OpenCV build is present.
+
+On **Linux**, this OpenCV build needs two system libraries:
+
+```bash
+sudo apt-get install -y libgl1 libglib2.0-0
+```
+
+`pip check` will then warn that `doclayout-yolo` wants `opencv-python` and `albumentations`/`albucore` want `opencv-python-headless`. These warnings are expected: those packages only `import cv2`, which the contrib build provides.
+
+The DocLayout-YOLO weights are not in Git (`*.pt` is ignored). Place `doclayout_yolo.pt` at `backend/pipeline/models/layout/doclayout_yolo.pt`. PaddleOCR and the embedding model download themselves on first start (~265 MB).
 
 ### 3. Add your Gemini API key
 
