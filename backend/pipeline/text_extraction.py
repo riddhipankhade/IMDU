@@ -3,14 +3,14 @@ import fitz
 
 def has_text_layer(pdf_path: str) -> bool:
 
-    doc = fitz.open(pdf_path)
+    with fitz.open(pdf_path) as doc:
 
-    for page in doc:
+        for page in doc:
 
-        text = page.get_text().strip()
+            text = page.get_text().strip()
 
-        if len(text) > 50:
-            return True
+            if len(text) > 50:
+                return True
 
     return False
 

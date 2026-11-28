@@ -1,14 +1,48 @@
-fastapi==0.115.0
-uvicorn[standard]==0.30.6
-python-multipart==0.0.9
-PyMuPDF==1.24.10
-Pillow==10.4.0
+# IMDU backend dependencies — Python 3.12
+#
+# Versions are pinned to the set verified working locally (Windows, Python 3.12.9).
+# Install steps differ by platform; see "Install dependencies" in README.md.
+#
+#   Linux (servers / Docker): install CPU-only PyTorch FIRST, otherwise pip pulls
+#   the CUDA build (several GB):
+#     pip install torch==2.12.1 torchvision==0.27.1 --index-url https://download.pytorch.org/whl/cpu
+#
+#   All platforms, after `pip install -r requirements.txt`, keep only ONE OpenCV
+#   package: opencv-contrib-python. pip also installs opencv-python (wanted by
+#   doclayout-yolo) and opencv-python-headless (wanted by albumentations); all three
+#   ship the same `cv2` module and overwrite each other. PaddleX checks for the
+#   distribution named `opencv-contrib-python==4.10.0.84` at runtime and refuses to
+#   start OCR without it, so a headless-only install does NOT work.
+#     pip uninstall -y opencv-python opencv-python-headless opencv-contrib-python
+#     pip install --no-deps opencv-contrib-python==4.10.0.84
+#   On Linux this build needs system libraries: apt-get install libgl1 libglib2.0-0
+
+# API server
+fastapi==0.137.2
+uvicorn[standard]==0.49.0
+python-multipart==0.0.32
+python-dotenv==1.2.2
+
+# Document parsing
+PyMuPDF==1.27.2.3
+pillow==12.2.0
+numpy==2.3.5
+opencv-contrib-python==4.10.0.84
+
+# OCR
 paddlepaddle==3.3.1
-paddleocr==3.5.0
-doclayout-yolo==0.0.2
-sentence-transformers==3.0.1
-faiss-cpu==1.8.0
-google-generativeai==0.8.3
-python-dotenv==1.0.1
-numpy==1.26.4
-torch==2.4.1
+paddleocr==3.7.0
+paddlex==3.7.1
+
+# Layout detection
+doclayout-yolo==0.0.4
+torch==2.12.1
+torchvision==0.27.1
+
+# Embeddings + retrieval
+sentence-transformers==5.6.0
+transformers==5.12.1
+faiss-cpu==1.14.3
+
+# LLM
+google-generativeai==0.8.6

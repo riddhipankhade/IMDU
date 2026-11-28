@@ -1,0 +1,33 @@
+# IMDU — local Docker deployment.
+#
+#   docker compose up --build -d     build + start in the background
+#   docker compose logs -f           follow logs
+#   docker compose down              stop and remove the container
+#
+# Needs a .env file next to this one with GeminiAPIKey=... (see .env.example).
+# The key is passed at runtime only; it is never part of the image.
+
+services:
+  imdu:
+    build: .
+    image: imdu:local
+    container_name: imdu
+    init: true                    # tini as PID 1: forwards stop signals, reaps child processes
+    ports:
+      - "127.0.0.1:8000:8000"     # only reachable from this machine
+    env_file:
+      - .env
+    environment:
+      # Optional overrides (defaults shown); any IMDU_* setting can go here.
+      IMDU_OCR_PAGE_TIMEOUT_SECONDS: ${IMDU_OCR_PAGE_TIMEOUT_SECONDS:-600}
+      IMDU_LATEST_DOCUMENT_FALLBACK: "false"
+    # Resource limits for a small machine (WSL VM capped at 4 GB here).
+    cpus: 4
+    mem_limit: 3g
+    stop_grace_period: 30s
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

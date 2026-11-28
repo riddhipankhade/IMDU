@@ -1,0 +1,23 @@
+# Allow-list: send only what the image needs to the Docker build.
+# Everything else (Git history, .env, virtualenvs, caches, documents, test
+# data) never reaches the build context.
+*
+!requirements.txt
+!backend/
+!frontend/
+
+# Re-exclude inside the allowed folders
+**/.venv
+**/venv
+**/__pycache__
+**/*.pyc
+**/.env
+**/.env.*
+**/*.part
+**/~$*
+backend/tests
+backend/pipeline/testpdfimages
+
+# Note: backend/pipeline/models/layout/doclayout_yolo.pt is ignored by Git but
+# IS sent to the build on purpose; the build verifies its SHA-256 (and
+# downloads it from the pinned revision if it is missing).

@@ -251,8 +251,34 @@
 
   <footer>IMDU MVP · Powered by Gemini + PaddleOCR + FAISS</footer>
 
+  <script src="config.js"></script>
   <script>
-    const API = "http://localhost:8000";
+    // API base: "" = same origin as this page (backend serves the frontend).
+    // A separately hosted frontend sets window.IMDU_API_BASE in config.js.
+    // Opening index.html straight from disk falls back to the local dev server.
+    const API = (window.IMDU_API_BASE ||
+                 (location.protocol === "file:" ? "http://localhost:8000" : "")).replace(/\/+$/, "");
+
+    const POLL_INTERVAL_MS = 2000;
+    let currentDocId = null;   // document the Q&A box talks to
+    let uploadToken = 0;       // bumps on every upload; stale pollers stop
+    let limits = null;         // from GET /limits, for client-side checks
+
+    fetch(`${API}/limits`).then(r => r.ok ? r.json() : null).then(l => { limits = l; }).catch(() => {});
+
+    // Turn any error body into a readable message
+    async function errorMessage(res, fallback) {
+      let data = null;
+      try { data = await res.json(); } catch (_) {}
+      const detail = data && data.detail;
+      if (Array.isArray(detail)) return detail.map(d => d.msg || JSON.stringify(d)).join("; ");
+      if (detail) return String(detail);
+      if (res.status === 413) return "File is too large.";
+      if (res.status === 503) return "The server is busy. Please try again in a few minutes.";
+      return `${fallback} (HTTP ${res.status})`;
+    }
+
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
 
     // ── File Upload ─────────────────────────────────────────────────────────
     const dropZone = document.getElementById("drop-zone");
@@ -285,36 +311,93 @@
       const el = document.getElementById("metadata");
       el.style.display = "flex";
       el.innerHTML = `
-        <div class="chip"><strong>Type:</strong> ${docType}</div>
-        <div class="chip"><strong>Doc:</strong> ${meta.document_type || "—"}</div>
-        <div class="chip"><strong>Lang:</strong> ${meta.language || "—"}</div>
-        <div class="chip"><strong>Pages:</strong> ${meta.pages || "—"}</div>
-        <div class="chip"><strong>Chunks:</strong> ${chunks}</div>
+        <div class="chip"><strong>Type:</strong> ${escapeHtml(docType)}</div>
+        <div class="chip"><strong>Doc:</strong> ${escapeHtml(meta.document_type || "—")}</div>
+        <div class="chip"><strong>Lang:</strong> ${escapeHtml(meta.language || "—")}</div>
+        <div class="chip"><strong>Pages:</strong> ${escapeHtml(meta.pages || "—")}</div>
+        <div class="chip"><strong>Chunks:</strong> ${escapeHtml(chunks)}</div>
       `;
     }
 
     async function uploadFile(file) {
-      setStatus("processing", `Processing "${file.name}" …`, true);
+      const token = ++uploadToken;
+      currentDocId = null;
       document.getElementById("metadata").style.display = "none";
       document.getElementById("qa-section").style.display = "none";
       document.getElementById("answer-box").style.display = "none";
       document.getElementById("sources-box").style.display = "none";
+      fileInput.value = "";  // allow re-selecting the same file
 
+      // Quick checks before sending anything (the server checks again)
+      const ext = file.name.includes(".") ? file.name.slice(file.name.lastIndexOf(".")).toLowerCase() : "";
+      if (limits) {
+        if (!limits.allowed_extensions.includes(ext)) {
+          setStatus("error", `✗ Unsupported file type "${ext || file.name}". Allowed: ${limits.allowed_extensions.join(", ")}`);
+          return;
+        }
+        if (file.size > limits.max_upload_mb * 1024 * 1024) {
+          setStatus("error", `✗ File is too large (${(file.size / 1048576).toFixed(1)} MB). The maximum is ${limits.max_upload_mb} MB.`);
+          return;
+        }
+      }
+      if (file.size === 0) {
+        setStatus("error", "✗ The file is empty.");
+        return;
+      }
+
+      setStatus("processing", `Uploading "${file.name}" …`, true);
       const form = new FormData();
       form.append("file", file);
 
+      let docId;
       try {
         const res = await fetch(`${API}/upload`, { method: "POST", body: form });
-        const data = await res.json();
-
-        if (!res.ok) throw new Error(data.detail || "Upload failed");
-
-        setStatus("ready", `✓ Ready — ${data.chunk_count} chunks indexed`);
-        showMetadata(data.metadata, data.document_type, data.chunk_count);
-        document.getElementById("qa-section").style.display = "block";
-
+        if (!res.ok) throw new Error(await errorMessage(res, "Upload failed"));
+        docId = (await res.json()).document_id;
       } catch (err) {
-        setStatus("error", `✗ Error: ${err.message}`);
+        if (token === uploadToken) setStatus("error", `✗ Error: ${err.message}`);
+        return;
+      }
+
+      // Poll until the background job finishes
+      const started = Date.now();
+      let networkFailures = 0;
+      while (token === uploadToken) {
+        let data;
+        try {
+          const res = await fetch(`${API}/document/status?document_id=${encodeURIComponent(docId)}`);
+          if (!res.ok) throw Object.assign(new Error(await errorMessage(res, "Status check failed")), { fatal: true });
+          data = await res.json();
+          networkFailures = 0;
+        } catch (err) {
+          if (token !== uploadToken) return;
+          if (err.fatal || ++networkFailures >= 5) {
+            setStatus("error", `✗ Error: ${err.message}`);
+            return;
+          }
+          await sleep(POLL_INTERVAL_MS);
+          continue;
+        }
+        if (token !== uploadToken) return;
+
+        const secs = Math.round((Date.now() - started) / 1000);
+        if (data.status === "ready") {
+          currentDocId = docId;
+          setStatus("ready", `✓ Ready — ${data.chunk_count} chunks indexed`);
+          showMetadata(data.metadata, data.document_type, data.chunk_count);
+          document.getElementById("qa-section").style.display = "block";
+          return;
+        }
+        if (data.status === "error") {
+          setStatus("error", `✗ Processing failed: ${data.error || "unknown error"}`);
+          return;
+        }
+        if (data.status === "queued") {
+          setStatus("processing", `Queued "${file.name}" — waiting for other documents to finish … (${secs}s)`, true);
+        } else {
+          setStatus("processing", `Processing "${file.name}" — ${data.progress || "working"} … (${secs}s)`, true);
+        }
+        await sleep(POLL_INTERVAL_MS);
       }
     }
 
@@ -335,10 +418,10 @@
         const res = await fetch(`${API}/ask`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ question }),
+          body: JSON.stringify({ question, document_id: currentDocId }),
         });
+        if (!res.ok) throw new Error(await errorMessage(res, "Query failed"));
         const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "Query failed");
 
         document.getElementById("answer-text").textContent = data.answer;
         document.getElementById("answer-box").style.display = "block";
@@ -347,7 +430,7 @@
         const sourcesList = document.getElementById("sources-list");
         sourcesList.innerHTML = data.source_chunks.map(chunk => `
           <div class="source-chunk">
-            <div class="meta">Page ${chunk.page} · ${chunk.type}</div>
+            <div class="meta">Page ${escapeHtml(chunk.page)} · ${escapeHtml(chunk.type)}</div>
             <div class="snippet">${escapeHtml(chunk.text.substring(0, 300))}${chunk.text.length > 300 ? "…" : ""}</div>
           </div>
         `).join("");
@@ -368,7 +451,12 @@
     });
 
     function escapeHtml(str) {
-      return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
     }
   </script>
 </body>
