@@ -10,31 +10,39 @@ Steps:
 4. retrieve_chunks()       — find top-k most relevant chunks for a question
 5. ask_document()          — full end-to-end: embed question → retrieve → ask Gemini
 
-The FAISS index is rebuilt per query session (stateless, in-memory).
-For production you'd persist the index to disk — kept simple here for clarity.
+The server builds the embeddings + FAISS index ONCE per document, right after
+processing (build_document_index), keeps them in memory with the document, and
+passes the index to ask_document() for every question. Calling ask_document()
+without an index still works and builds one on the fly (old behaviour).
 """
 
-import os
+import logging
 import faiss
 import numpy as np
 
-from dotenv import load_dotenv
 from sentence_transformers import SentenceTransformer
 import google.generativeai as genai
 
-load_dotenv()
+from pipeline.config import EMBEDDING_MODEL_NAME, get_gemini_api_key
+
+logger = logging.getLogger("imdu.rag")
 
 # ── Gemini setup ────────────────────────────────────────────────────────────
-api_key = os.getenv("GeminiAPIKey")
-if not api_key:
-    raise ValueError("GeminiAPIKey not found in .env file")
-
-genai.configure(api_key=api_key)
+genai.configure(api_key=get_gemini_api_key())
 _llm = genai.GenerativeModel("gemini-2.5-flash")
 
 # ── Embedding model (loaded once) ───────────────────────────────────────────
 # all-MiniLM-L6-v2: fast, lightweight, 384-dim. Good for semantic search.
-_embedding_model = SentenceTransformer("all-MiniLM-L6-v2")
+# Loaded on first use so that processes that only chunk text (the OCR worker)
+# do not hold a copy; the API server loads it at startup.
+_embedding_model = None
+
+
+def get_embedding_model() -> SentenceTransformer:
+    global _embedding_model
+    if _embedding_model is None:
+        _embedding_model = SentenceTransformer(EMBEDDING_MODEL_NAME)
+    return _embedding_model
 
 
 # ── 1. Chunking ─────────────────────────────────────────────────────────────
@@ -110,7 +118,7 @@ def create_embeddings(chunks: list) -> np.ndarray:
     Shape: (num_chunks, 384) for all-MiniLM-L6-v2.
     """
     texts = [chunk["text"] for chunk in chunks]
-    embeddings = _embedding_model.encode(texts, convert_to_numpy=True)
+    embeddings = get_embedding_model().encode(texts, convert_to_numpy=True)
     return embeddings.astype(np.float32)
 
 
@@ -127,6 +135,19 @@ def build_faiss_index(embeddings: np.ndarray) -> faiss.IndexFlatL2:
     return index
 
 
+def build_document_index(chunks: list):
+    """
+    Embed all chunks and build their FAISS index once.
+    Returns (embeddings, index), or (None, None) when there are no chunks.
+    """
+    if not chunks:
+        return None, None
+    embeddings = create_embeddings(chunks)
+    index = build_faiss_index(embeddings)
+    logger.info("Built FAISS index: %d chunks, dim %d", index.ntotal, embeddings.shape[1])
+    return embeddings, index
+
+
 # ── 4. Retrieval ─────────────────────────────────────────────────────────────
 
 def retrieve_chunks(
@@ -138,7 +159,7 @@ def retrieve_chunks(
     """
     Embed the question, search FAISS, return the top_k most similar chunks.
     """
-    q_emb = _embedding_model.encode([question], convert_to_numpy=True).astype(np.float32)
+    q_emb = get_embedding_model().encode([question], convert_to_numpy=True).astype(np.float32)
     distances, indices = index.search(q_emb, top_k)
 
     retrieved = []
@@ -150,10 +171,13 @@ def retrieve_chunks(
 
 # ── 5. End-to-end QA ─────────────────────────────────────────────────────────
 
-def ask_document(question: str, chunks: list) -> dict:
+def ask_document(question: str, chunks: list, index: faiss.IndexFlatL2 = None) -> dict:
     """
     Full RAG pipeline:
         question + chunks → embed → retrieve → build prompt → Gemini → answer
+
+    index: the document's prebuilt FAISS index (from build_document_index).
+           If omitted, it is built here, as before.
 
     Returns:
         {
@@ -167,8 +191,10 @@ def ask_document(question: str, chunks: list) -> dict:
             "source_chunks": [],
         }
 
-    embeddings = create_embeddings(chunks)
-    index = build_faiss_index(embeddings)
+    if index is None:
+        _, index = build_document_index(chunks)
+    else:
+        logger.info("Reusing cached FAISS index (%d chunks)", index.ntotal)
     retrieved = retrieve_chunks(question, chunks, index)
 
     context = ""

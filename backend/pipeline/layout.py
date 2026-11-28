@@ -19,7 +19,8 @@ Output: {
 }
 
 Notes:
-- MODEL_PATH must point to the local .pt file shipped with the project.
+- The weights path comes from pipeline.config (IMDU_LAYOUT_MODEL_PATH) and is
+  checksum-verified before loading. Fetch it with scripts/fetch_models.py.
 - Falls back to CPU automatically if CUDA is not available.
 - Windows paths used backslash; we use os.path.join for cross-platform safety.
 """
@@ -33,11 +34,13 @@ import numpy as np
 from PIL import Image
 from doclayout_yolo import YOLOv10
 
+from pipeline.config import LAYOUT_MODEL_PATH, verify_layout_model
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
-# Resolve model path relative to this file so it works from any working dir
-MODEL_PATH = Path(__file__).parent / "models" / "layout" / "doclayout_yolo.pt"
+# Configurable via IMDU_LAYOUT_MODEL_PATH; fails fast with a clear message if
+# the file is missing or does not match the expected SHA-256.
+MODEL_PATH = verify_layout_model(LAYOUT_MODEL_PATH)
 
 # Load model once at import time (expensive — do not reload per request)
 _model = YOLOv10(str(MODEL_PATH))

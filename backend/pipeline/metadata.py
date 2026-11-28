@@ -3,19 +3,13 @@ import json
 from typing import List
 from PIL import Image
 import google.generativeai as genai
-from dotenv import load_dotenv
 import re
-load_dotenv()
 
+from pipeline.config import get_gemini_api_key
 
 
 # ---------- setup Gemini ----------
-api_key = os.getenv("GeminiAPIKey")
-
-if not api_key:
-    raise ValueError("GeminiAPIKey not found in environment")
-
-genai.configure(api_key=api_key)
+genai.configure(api_key=get_gemini_api_key())
 model = genai.GenerativeModel("gemini-2.5-flash")
 # ---------------------------------
 
